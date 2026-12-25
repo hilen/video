@@ -1,0 +1,189 @@
+import std.file
+import std.math
+import std.text
+
+VideoFrame {
+    stamp: FrameTime
+    width: I32
+    height: I32
+    rgba: [U8]
+}
+
+AudioSamples {
+    sample_rate: I32
+    channels: I32
+    samples: [I16]
+}
+
+VideoClip {
+    path: Text
+    decoder: Text = ""
+    width: I32 = 0
+    height: I32 = 0
+    frame_rate: F64 = 0
+    duration: F64 = 0
+    timestamps: [F64] = []
+    audio_frames: I64 = 0
+    sample_rate: I32 = 0
+    channels: I32 = 0
+    ticks: [I64] = []
+}
+
+open_video(path: Text) -> Result<VideoClip> {
+    if path.contains(letter(0)) or not file_exists(path) {
+        return Err("invalid video path")
+    }
+    source = open_decoder(path, false)?
+    track = vid_track(source.input, source.index)
+    num = F64(vid_num(track))
+    den = F64(vid_den(track))
+    if num <= 0 or den <= 0 {
+        return Err("invalid time base")
+    }
+    clip = VideoClip { path: path.clone() decoder: vid_name(track) frame_rate: vid_rate(track) }
+    while source.next? {
+        if not vid_has_pts(source.frame) {
+            return Err("missing frame timestamp")
+        }
+        pts = vid_pts(source.frame)
+        if clip.count == 0 {
+            clip.width = vid_width(source.frame)
+            clip.height = vid_height(source.frame)
+        } else if pts < clip.ticks[clip.count - 1] {
+            return Err("unordered frame timestamps")
+        }
+        clip.ticks.append(pts)
+        seconds = F64(pts - clip.ticks[0]) * num / den
+        clip.timestamps.append(seconds)
+        clip.duration = seconds + F64(vid_duration(source.frame)) * num / den
+    }
+    if clip.count == 0 or clip.width <= 0 or clip.height <= 0 {
+        return Err("no decoded video frames")
+    }
+    if clip.duration <= clip.timestamps[clip.count - 1] and clip.frame_rate > 0 {
+        clip.duration = clip.timestamps[clip.count - 1] + 1 / clip.frame_rate
+    }
+    if clip.frame_rate <= 0 and clip.duration > 0 {
+        clip.frame_rate = F64(clip.count) / clip.duration
+    }
+    if vid_stream(source.input, true) >= 0 {
+        sound = open_decoder(path, true)?
+        while sound.next? {
+            clip.sample_rate = vid_sample_rate(sound.frame)
+            clip.channels = vid_channels(sound.frame)
+            clip.audio_frames += I64(vid_samples(sound.frame))
+        }
+    }
+    Ok(clip)
+}
+
+VideoClip {
+    count = timestamps.count
+
+    seek(seconds: F64) {
+        low = 0
+        high = count
+        while low + 1 < high {
+            mid = (low + high) / 2
+            if timestamps[mid] <= seconds {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        FrameTime { index: low seconds: timestamps[low] }
+    }
+
+    frame(index: I64, w: I32, h: I32) -> Result<VideoFrame> {
+        if index < 0 or index >= count {
+            return Err("frame index out of range")
+        }
+        source = open_decoder(path, false)?
+        target = ticks[index]
+        if index > 0 and target > ticks[index - 1] {
+            if av_seek_frame(source.input, source.index, target, vid_backward) < 0 {
+                return Err("seek failed")
+            }
+            avcodec_flush_buffers(source.codec)
+            while source.next? {
+                if vid_pts(source.frame) >= target {
+                    break
+                }
+            }
+        } else {
+            for i = 0..index + 1 {
+                if not source.next? {
+                    return Err("unexpected end of video")
+                }
+            }
+        }
+        if vid_pts(source.frame) != target {
+            return Err("frame {index} unavailable")
+        }
+        factor = 1.0
+        if w > 0 and h > 0 {
+            factor = min(1.0, min(F64(w) / F64(width), F64(h) / F64(height)))
+        }
+        x = I32(max(1, I64(round(factor * F64(width)))))
+        y = I32(max(1, I64(round(factor * F64(height)))))
+        size = I64(x) * I64(y) * 4
+        pixels: [U8] = []
+        pixels.reserve(size)
+        for i = 0..size {
+            pixels.append(0)
+        }
+        scaler = vid_scaler(source.frame, x, y) else {
+            return Err("cannot create scaler")
+        }
+        if vid_colors(scaler, source.frame) < 0 {
+            sws_freeContext(scaler)
+            return Err("unsupported color space")
+        }
+        rows = vid_scale(scaler, source.frame, x, y, pixels)
+        sws_freeContext(scaler)
+        if rows != y {
+            return Err("incomplete frame {index}")
+        }
+        stamp = FrameTime { index: index seconds: timestamps[index] }
+        Ok(VideoFrame { stamp: stamp width: x height: y rgba: pixels })
+    }
+
+    frame_at(seconds: F64) -> Result<VideoFrame> {
+        frame(seek(seconds).index, 0, 0)
+    }
+
+    audio -> Result<AudioSamples> {
+        if channels <= 0 or sample_rate <= 0 {
+            return Err("no audio stream")
+        }
+        source = open_decoder(path, true)?
+        samples: [I16] = []
+        samples.reserve(audio_frames * I64(channels))
+        while source.next? {
+            if vid_channels(source.frame) != channels or vid_sample_rate(source.frame) != sample_rate {
+                return Err("audio format changed")
+            }
+            count = vid_samples(source.frame)
+            chunk: [I16] = []
+            for i = 0..I64(count) * I64(channels) {
+                chunk.append(0)
+            }
+            converter = vid_converter(source.frame) else {
+                return Err("cannot create sample converter")
+            }
+            if swr_init(converter) < 0 {
+                vid_free_converter(converter)
+                return Err("cannot initialize sample converter")
+            }
+            written = vid_convert(converter, source.frame, chunk)
+            vid_free_converter(converter)
+            if written != count {
+                return Err("incomplete audio")
+            }
+            for sample in chunk {
+                samples.append(sample)
+            }
+        }
+        Ok(AudioSamples { sample_rate: sample_rate channels: channels samples: samples })
+    }
+}

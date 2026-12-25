@@ -1,0 +1,137 @@
+import C <video_bindings.h> {
+    Input = AVFormatContext *
+    Track = AVStream *
+    Codec = AVCodecContext *
+    Packet = AVPacket *
+    Frame = AVFrame *
+    Scaler = struct SwsContext *
+    Converter = SwrContext *
+    vid_open Text -> Input?
+    vid_close Input
+    vid_info Input -> I32
+    vid_stream(input: Input, audio: Bool) -> I32
+    vid_track(input: Input, index: I32) -> Track
+    vid_num Track -> I32
+    vid_den Track -> I32
+    vid_rate Track -> F64
+    vid_name Track -> CText
+    vid_context Track -> Codec?
+    vid_parameters(codec: Codec, stream: Track) -> I32
+    vid_start Codec -> I32
+    vid_free_codec Codec
+    av_packet_alloc -> Packet?
+    av_frame_alloc -> Frame?
+    vid_free_packet Packet
+    vid_free_frame Frame
+    vid_index Packet -> I32
+    vid_flush Codec -> I32
+    vid_eof -> I32
+    vid_again -> I32
+    vid_backward -> I32
+    av_read_frame(input: Input, packet: Packet) -> I32
+    av_packet_unref Packet
+    avcodec_send_packet(codec: Codec, packet: Packet) -> I32
+    avcodec_receive_frame(codec: Codec, frame: Frame) -> I32
+    av_seek_frame(input: Input, stream: I32, timestamp: I64, flags: I32) -> I32
+    avcodec_flush_buffers Codec
+    vid_pts Frame -> I64
+    vid_has_pts Frame -> Bool
+    vid_duration Frame -> I64
+    vid_width Frame -> I32
+    vid_height Frame -> I32
+    vid_samples Frame -> I32
+    vid_channels Frame -> I32
+    vid_sample_rate Frame -> I32
+    vid_scaler(frame: Frame, w: I32, h: I32) -> Scaler?
+    vid_colors(ctx: Scaler, frame: Frame) -> I32
+    vid_scale(ctx: Scaler, frame: Frame, w: I32, h: I32, mut out: [U8]) -> I32
+    sws_freeContext Scaler
+    vid_converter Frame -> Converter?
+    swr_init Converter -> I32
+    vid_convert(ctx: Converter, frame: Frame, mut out: [I16]) -> I32
+    vid_free_converter Converter
+}
+
+Decoder {
+    input: Input
+    index: I32
+    codec: Codec
+    packet: Packet
+    frame: Frame
+}
+
+open_decoder(path: Text, audio: Bool) -> Result<Decoder> {
+    input = vid_open("file:{path}") else {
+        return Err("cannot open {path}")
+    }
+    if vid_info(input) < 0 {
+        vid_close(input)
+        return Err("cannot read streams")
+    }
+    index = vid_stream(input, audio)
+    if index < 0 {
+        vid_close(input)
+        return Err("missing stream")
+    }
+    track = vid_track(input, index)
+    codec = vid_context(track) else {
+        vid_close(input)
+        return Err("cannot allocate decoder")
+    }
+    if vid_parameters(codec, track) < 0 or vid_start(codec) < 0 {
+        vid_free_codec(codec)
+        vid_close(input)
+        return Err("cannot initialize decoder")
+    }
+    packet = av_packet_alloc() else {
+        vid_free_codec(codec)
+        vid_close(input)
+        return Err("cannot allocate packet")
+    }
+    frame = av_frame_alloc() else {
+        vid_free_packet(packet)
+        vid_free_codec(codec)
+        vid_close(input)
+        return Err("cannot allocate frame")
+    }
+    Ok(Decoder { input: input index: index codec: codec packet: packet frame: frame })
+}
+
+Decoder {
+    drop {
+        vid_free_frame(frame)
+        vid_free_packet(packet)
+        vid_free_codec(codec)
+        vid_close(input)
+    }
+
+    next -> Result<Bool> {
+        while true {
+            status = avcodec_receive_frame(codec, frame)
+            if status == 0 {
+                return Ok(true)
+            }
+            if status == vid_eof {
+                return Ok(false)
+            }
+            if status != vid_again {
+                return Err("frame decode failed {status}")
+            }
+            read = av_read_frame(input, packet)
+            if read == vid_eof {
+                if vid_flush(codec) < 0 {
+                    return Err("cannot drain decoder")
+                }
+                continue
+            }
+            if read < 0 {
+                return Err("packet read failed {read}")
+            }
+            if vid_index(packet) == index and avcodec_send_packet(codec, packet) < 0 {
+                return Err("cannot submit packet")
+            }
+            av_packet_unref(packet)
+        }
+        Err("decoder stopped")
+    }
+}
