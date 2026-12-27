@@ -6,6 +6,7 @@ import C <video_bindings.h> {
     Frame = AVFrame *
     Scaler = struct SwsContext *
     Converter = SwrContext *
+    vid_decoder_name Text -> CText
     vid_open Text -> Input?
     vid_close Input
     vid_info Input -> I32

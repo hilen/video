@@ -22,7 +22,7 @@ import std.time
 
 test video_pixels {
     for name in ["colors" "av1"] {
-        clip = open_video("fixtures/{name}.mp4")?
+        clip = open_clip("fixtures/{name}.mp4")?
         expect(clip.count == 4 and clip.duration == 4)
         expect(clip.width == 128 and clip.height == 128)
         first = clip.frame_at(0.2)?
@@ -35,7 +35,7 @@ test video_pixels {
 }
 
 test video_seek {
-    clip = open_video("fixtures/uneven.mkv")?
+    clip = open_clip("fixtures/uneven.mkv")?
     expect(clip.duration == 10)
     expect(clip.seek(-1).index == 0 and clip.seek(12).index == 3)
     expect(clip.seek(3.99).seconds == 1 and clip.seek(4).index == 2)
@@ -44,7 +44,7 @@ test video_seek {
         expect(frame.stamp.index == i and frame.stamp.seconds == F64(i * i))
         expect(I64(frame.rgba[0]) == FRAME_REDS[i])
     }
-    ramp = open_video("fixtures/ramp.mp4")?
+    ramp = open_clip("fixtures/ramp.mp4")?
     expect(ramp.count == 60)
     indices = [59 20 40 0]
     for j = 0..indices.count {
@@ -56,7 +56,7 @@ test video_seek {
 }
 
 test video_audio {
-    clip = open_video("fixtures/ramp.mp4")?
+    clip = open_clip("fixtures/ramp.mp4")?
     audio = clip.audio?
     expect(clip.audio_frames == 96000)
     expect(audio.sample_rate == 48000 and audio.channels == 2)
@@ -70,12 +70,12 @@ test video_audio {
 
 test video_invalid {
     for path in ["fixtures/missing.mp4" "hilen.toml"] {
-        open_video(path) {
+        open_clip(path) {
             Ok(_) { expect(false) }
             Err(message) { expect(not message.is_empty) }
         }
     }
-    clip = open_video("fixtures/colors.mp4")?
+    clip = open_clip("fixtures/colors.mp4")?
     for i in [-1 4] {
         clip.frame(i, 0, 0) {
             Ok(_) { expect(false) }
@@ -92,10 +92,10 @@ test video_release {
     if folder_exists("/proc/self/fd") {
         before = read_folder("/proc/self/fd")?
         for i = 0..6 {
-            clip = open_video("fixtures/colors.mp4")?
+            clip = open_clip("fixtures/colors.mp4")?
             image = clip.frame(i % 4, 16, 16)?
             expect(image.rgba.count == 1024)
-            open_video("hilen.toml") {
+            open_clip("hilen.toml") {
                 Ok(_) { expect(false) }
                 Err(_) {}
             }
@@ -108,13 +108,13 @@ test video_release {
 test video_thumbnails {
     cache = ThumbnailCache {}
     path = "fixtures/colors.mp4"
-    colors = load_thumbnails(path.clone(), [0.2 1.2 2.2 3.2], 64, 64)
+    colors = load_clip_thumbnails(path.clone(), [0.2 1.2 2.2 3.2], 64, 64)
     frames = [40 0 59 20]
     times: [F64] = []
     for frame in frames {
         times.append(F64(frame) / 30)
     }
-    ramp = load_thumbnails("fixtures/ramp.mp4", times, 0, 0)
+    ramp = load_clip_thumbnails("fixtures/ramp.mp4", times, 0, 0)
     deadline = clock + 10
     while not colors.ready or not ramp.ready {
         expect(clock < deadline)
@@ -143,7 +143,7 @@ test video_thumbnails {
         expect(image.width == 64 and image.height == 64)
         expect(I64(image.rgba[0]) == THUMBNAIL_REDS[i])
     }
-    again = load_thumbnails(path.clone(), [0.2 1.2 2.2 3.2], 64, 64)
+    again = load_clip_thumbnails(path.clone(), [0.2 1.2 2.2 3.2], 64, 64)
     while not again.ready {
         expect(clock < deadline)
         again.poll(cache)
@@ -158,7 +158,7 @@ test video_thumbnails {
             expect(pixels[j] == colors.pictures[i].image.rgba[j])
         }
     }
-    cancelled = load_thumbnails(path, [0.7 1.7], 32, 32)
+    cancelled = load_clip_thumbnails(path, [0.7 1.7], 32, 32)
     cancelled.cancel()
     sleep(0.3).join
     cancelled.poll(cache)

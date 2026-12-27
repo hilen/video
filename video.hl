@@ -29,7 +29,7 @@ VideoClip {
     ticks: [I64] = []
 }
 
-open_video(path: Text) -> Result<VideoClip> {
+open_clip(path: Text) -> Result<VideoClip> {
     if path.contains(letter(0)) or not file_exists(path) {
         return Err("invalid video path")
     }
@@ -79,6 +79,8 @@ open_video(path: Text) -> Result<VideoClip> {
 
 VideoClip {
     count = timestamps.count
+
+    decoder_name = vid_decoder_name(decoder)
 
     seek(seconds: F64) {
         low = 0

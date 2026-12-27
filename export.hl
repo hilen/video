@@ -1,9 +1,9 @@
 VideoClip
 VideoFrame
 AudioSamples
-open_video
+open_clip
 FrameTime
 Thumbnail
 ThumbnailCache
 ThumbnailLoad
-load_thumbnails
+load_clip_thumbnails

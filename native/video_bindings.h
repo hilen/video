@@ -89,3 +89,9 @@ static bool vid_hlg(AVFrame *f) { return f->color_trc == AVCOL_TRC_ARIB_STD_B67;
 static float vid_sample(AVFrame *f, int32_t plane, int32_t x, int32_t y) {
     return ((uint16_t *)(f->data[plane] + (ptrdiff_t)y * f->linesize[plane]))[x];
 }
+
+static const char *vid_decoder_name(const char *name) {
+    const AVCodecDescriptor *descriptor = avcodec_descriptor_get_by_name(name);
+    const AVCodec *decoder = descriptor ? avcodec_find_decoder(descriptor->id) : NULL;
+    return decoder ? decoder->name : name;
+}

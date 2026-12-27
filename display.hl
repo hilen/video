@@ -11,6 +11,8 @@ import C <video_bindings.h> {
 }
 
 import C <math.h> {
+    expf F32 -> F32
+    roundf F32 -> F32
     powf(value: F32, power: F32) -> F32
 }
 
