@@ -76,3 +76,16 @@ static int vid_convert(SwrContext *ctx, AVFrame *f, int16_t *out, size_t size) {
                        (const uint8_t **)f->extended_data, f->nb_samples);
 }
 static void vid_free_converter(SwrContext *ctx) { swr_free(&ctx); }
+
+static struct SwsContext *vid_display_scaler(AVFrame *f) {
+    return sws_getContext(f->width, f->height, f->format, f->width, f->height, AV_PIX_FMT_RGBA,
+        SWS_BICUBIC | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, NULL, NULL, NULL);
+}
+static bool vid_wide(AVFrame *f) { return f->format == AV_PIX_FMT_YUV420P10LE; }
+static bool vid_full(AVFrame *f) { return f->color_range == AVCOL_RANGE_JPEG; }
+static bool vid_bt2020(AVFrame *f) { return f->colorspace == AVCOL_SPC_BT2020_NCL; }
+static bool vid_pq(AVFrame *f) { return f->color_trc == AVCOL_TRC_SMPTE2084; }
+static bool vid_hlg(AVFrame *f) { return f->color_trc == AVCOL_TRC_ARIB_STD_B67; }
+static float vid_sample(AVFrame *f, int32_t plane, int32_t x, int32_t y) {
+    return ((uint16_t *)(f->data[plane] + (ptrdiff_t)y * f->linesize[plane]))[x];
+}
