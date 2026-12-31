@@ -1,0 +1,5 @@
+[package]
+name = "clips"
+
+[dependencies]
+video = "0.1.1"

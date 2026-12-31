@@ -1,28 +1,18 @@
-import std.file
-import std.math
-import std.thread
-import std.time
+import video
+import std { file math thread time }
 
-// FFmpeg Neon rounds after summing and SSSE3 truncates each term. Scaling uses a separate converter.
-[arch: arm64] {
-    FRAME_REDS = [232 46 51 240]
-    RED_FRAME = [U8(232) 76 59 255]
-    BLUE_FRAME = [U8(51) 152 217 255]
-    THUMBNAIL_REDS = [230 44 48 238]
-    RAMP_REDS = [203 68 138 0]
-}
-
-[not arch: arm64] {
-    FRAME_REDS = [231 45 50 240]
-    RED_FRAME = [U8(231) 75 59 255]
-    BLUE_FRAME = [U8(50) 151 217 255]
-    THUMBNAIL_REDS = [232 46 51 241]
-    RAMP_REDS = [202 67 137 0]
-}
+FRAME_REDS = [232 46 51 240]
+RED_FRAME = [U8(232) 76 59 255]
+BLUE_FRAME = [U8(51) 152 217 255]
+THUMBNAIL_REDS = [230 44 48 238]
+RAMP_REDS = [203 68 138 0]
 
 test video_pixels {
     for name in ["colors" "av1"] {
-        clip = open_clip("fixtures/{name}.mp4")?
+        clip = open_clip("../fixtures/{name}.mp4")?
+        expect(not clip.decoder_name.is_empty)
+        display = clip.display_frame(0)?
+        expect(display.width == 128 and display.height == 128 and display.rgba[0] > 225)
         expect(clip.count == 4 and clip.duration == 4)
         expect(clip.width == 128 and clip.height == 128)
         first = clip.frame_at(0.2)?
@@ -35,7 +25,7 @@ test video_pixels {
 }
 
 test video_seek {
-    clip = open_clip("fixtures/uneven.mkv")?
+    clip = open_clip("../fixtures/uneven.mkv")?
     expect(clip.duration == 10)
     expect(clip.seek(-1).index == 0 and clip.seek(12).index == 3)
     expect(clip.seek(3.99).seconds == 1 and clip.seek(4).index == 2)
@@ -44,7 +34,7 @@ test video_seek {
         expect(frame.stamp.index == i and frame.stamp.seconds == F64(i * i))
         expect(I64(frame.rgba[0]) == FRAME_REDS[i])
     }
-    ramp = open_clip("fixtures/ramp.mp4")?
+    ramp = open_clip("../fixtures/ramp.mp4")?
     expect(ramp.count == 60)
     indices = [59 20 40 0]
     for j = 0..indices.count {
@@ -56,7 +46,7 @@ test video_seek {
 }
 
 test video_audio {
-    clip = open_clip("fixtures/ramp.mp4")?
+    clip = open_clip("../fixtures/ramp.mp4")?
     audio = clip.audio?
     expect(clip.audio_frames == 96000)
     expect(audio.sample_rate == 48000 and audio.channels == 2)
@@ -69,13 +59,13 @@ test video_audio {
 }
 
 test video_invalid {
-    for path in ["fixtures/missing.mp4" "hilen.toml"] {
+    for path in ["../fixtures/missing.mp4" "hilen.toml"] {
         open_clip(path) {
             Ok(_) { expect(false) }
             Err(message) { expect(not message.is_empty) }
         }
     }
-    clip = open_clip("fixtures/colors.mp4")?
+    clip = open_clip("../fixtures/colors.mp4")?
     for i in [-1 4] {
         clip.frame(i, 0, 0) {
             Ok(_) { expect(false) }
@@ -89,32 +79,40 @@ test video_invalid {
 }
 
 test video_release {
-    if folder_exists("/proc/self/fd") {
-        before = read_folder("/proc/self/fd")?
-        for i = 0..6 {
-            clip = open_clip("fixtures/colors.mp4")?
-            image = clip.frame(i % 4, 16, 16)?
-            expect(image.rgba.count == 1024)
-            open_clip("hilen.toml") {
-                Ok(_) { expect(false) }
-                Err(_) {}
-            }
+    folder = if folder_exists("/proc/self/fd") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    }
+    before = if folder_exists(folder) {
+        read_folder(folder)?.count
+    } else {
+        -1
+    }
+    for i = 0..6 {
+        clip = open_clip("../fixtures/colors.mp4")?
+        image = clip.frame(i % 4, 16, 16)?
+        expect(image.rgba.count == 1024)
+        open_clip("hilen.toml") {
+            Ok(_) { expect(false) }
+            Err(_) {}
         }
-        after = read_folder("/proc/self/fd")?
-        expect(after.count == before.count)
+    }
+    if before >= 0 {
+        expect(read_folder(folder)?.count == before)
     }
 }
 
 test video_thumbnails {
     cache = ThumbnailCache {}
-    path = "fixtures/colors.mp4"
+    path = "../fixtures/colors.mp4"
     colors = load_clip_thumbnails(path.clone(), [0.2 1.2 2.2 3.2], 64, 64)
     frames = [40 0 59 20]
     times: [F64] = []
     for frame in frames {
         times.append(F64(frame) / 30)
     }
-    ramp = load_clip_thumbnails("fixtures/ramp.mp4", times, 0, 0)
+    ramp = load_clip_thumbnails("../fixtures/ramp.mp4", times, 0, 0)
     deadline = clock + 10
     while not colors.ready or not ramp.ready {
         expect(clock < deadline)

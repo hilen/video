@@ -1,0 +1,5 @@
+[package]
+name = "video_tests"
+
+[dependencies]
+video = { lib = "../video.hllib" }

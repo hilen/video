@@ -1,9 +1,4 @@
 [package]
 name = "video"
-
-[native]
-libavformat = ">=60"
-libavcodec = ">=60"
-libavutil = ">=58"
-libswscale = ">=7"
-libswresample = ">=4"
+version = "0.1.1"
+portable-object = "codecs"

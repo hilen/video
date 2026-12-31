@@ -1,0 +1,58 @@
+import video
+import std { file math thread time }
+
+check_video(path: Text) -> Result {
+    write_bytes(path, [U8(0) 1 2 3])?
+    open_clip(path) {
+        Ok(_) { return Err("accepted invalid input") }
+        Err(_) {}
+    }
+    write_bytes(path, embed_bytes("../../fixtures/av1.mp4"))?
+    av1 = open_clip(path)?
+    blue = av1.display_frame(2)?
+    if av1.count != 4 or blue.rgba[2] < 210 or blue.rgba[0] > 55 or blue.stamp.seconds != 2 {
+        return Err("wrong AV1 frame")
+    }
+    write_bytes(path, embed_bytes("../../fixtures/uneven.mkv"))?
+    uneven = open_clip(path)?
+    if uneven.duration != 10 or uneven.seek(3.99).seconds != 1 or uneven.frame_at(4)?.stamp.index != 2 {
+        return Err("wrong frame timing")
+    }
+    write_bytes(path, embed_bytes("../../fixtures/ramp.mp4"))?
+    ramp = open_clip(path)?
+    audio = ramp.audio?
+    if ramp.count != 60 or ramp.frame_rate != 30 or audio.channels != 2 or audio.sample_rate != 48000 {
+        return Err("wrong stream information")
+    }
+    if audio.samples.count != 192000 or audio.samples[0] != -26215 or audio.samples[191999] != 26213 {
+        return Err("wrong audio samples")
+    }
+    cache = ThumbnailCache {}
+    load = load_clip_thumbnails(path, [1.5 0.0], 64, 64)
+    deadline = clock + 30
+    while not load.ready {
+        if clock > deadline {
+            return Err("thumbnail timeout")
+        }
+        load.poll(cache)
+        sleep(0.01).join
+    }
+    if not load.failure.is_empty {
+        return Err(load.failure)
+    }
+    if load.pictures.count != 2 or load.pictures[0].stamp.index != 1 or load.pictures[1].image.height != 36 {
+        return Err("wrong thumbnails")
+    }
+    if ramp.frame(59, 0, 0)?.rgba[0] < 200 or ramp.frame(0, 0, 0)?.rgba[0] > 1 {
+        return Err("wrong seek result")
+    }
+    Ok
+}
+
+main {
+    path = temp_path(false)?
+    result = check_video(path.clone())
+    remove_file(path)?
+    result?
+    print("video passed")
+}

@@ -1,0 +1,10 @@
+[package]
+name = "movie_tests"
+[dependencies]
+movie = { lib = "../movie.hllib" }
+video = { lib = "../../video.hllib" }
+images = { lib = "../../../images/images.hllib" }
+playback = { lib = "../../../audio/playback/playback.hllib" }
+web = { lib = "../../../web/web.hllib" }
+tls = "1.2.5"
+crypto = "1.1.5"

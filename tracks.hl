@@ -1,0 +1,120 @@
+import std.text
+
+TrackInfo {
+    index: I32
+    language: Text
+    text: Bool
+}
+
+ClipTracks {
+    audio: [TrackInfo] = []
+    subtitles: [TrackInfo] = []
+}
+
+read_tracks(path: Text) -> Result<ClipTracks> {
+    source = open_decoder(path, false)?
+    tracks = ClipTracks {}
+    for i = 0..I64(vid_tracks(source.input)) {
+        track = vid_track(source.input, I32(i))
+        info = TrackInfo { index: I32(i) language: vid_language(track) text: false }
+        if vid_audio(track) {
+            tracks.audio.append(info)
+        } else if vid_subtitle(track) {
+            name: Text = vid_name(track)
+            info.text = ["subrip" "ass" "ssa" "webvtt" "mov_text"].contains(name)
+            tracks.subtitles.append(info)
+        }
+    }
+    Ok(tracks)
+}
+
+read_subtitles(path: Text, index: I32) -> Result<[SubtitleCue]> {
+    source = open_decoder(path, false)?
+    if index < 0 or index >= vid_tracks(source.input) {
+        return Err("invalid subtitle track")
+    }
+    track = vid_track(source.input, index)
+    name: Text = vid_name(track)
+    if not vid_subtitle(track) or not ["subrip" "ass" "ssa" "webvtt" "mov_text"].contains(name) {
+        return Err("unsupported subtitle track")
+    }
+    cues: [SubtitleCue] = []
+    while true {
+        status = av_read_frame(source.input, source.packet)
+        if status == vid_eof {
+            break
+        }
+        if status < 0 {
+            return Err("cannot read subtitles")
+        }
+        if vid_index(source.packet) == index {
+            start = vid_packet_start(source.packet, track)
+            length = vid_packet_length(source.packet, track)
+            bytes: [U8] = []
+            bytes.resize(I64(vid_packet_size(source.packet)), U8(0))
+            count = I64(vid_packet_text(source.packet, track, bytes))
+            if count > 0 and length > 0 {
+                text = Text.from_bytes(bytes.slice(0, count - 1))?
+                cues.append(SubtitleCue { start: start end: start + length text: subtitle_text(text, name == "ass" or name == "ssa") })
+            }
+        }
+        av_packet_unref(source.packet)
+    }
+    Ok(cues)
+}
+
+SubtitleCue {
+    start: F64
+    end: F64
+    text: Text
+}
+
+subtitle_text(value: Text, styled: Bool) {
+    title = ""
+    close = ""
+    for ch in value.characters {
+        if close.is_empty {
+            if ch == "<" {
+                close = ">"
+            } else if styled and ch == letter(123) {
+                close = letter(125)
+            } else {
+                title += ch
+            }
+        } else if ch == close {
+            close = ""
+        }
+    }
+    title
+}
+
+subtitle_time(value: Text) -> Result<F64> {
+    fields = value.trim.replace(",", ".").split(":")
+    if fields.count != 3 {
+        return Err("invalid subtitle time")
+    }
+    Ok(fields[0].number.value_or(0) * 3600 + fields[1].number.value_or(0) * 60 + fields[2].number.value_or(0))
+}
+
+subtitle_cues(text: Text) -> Result<[SubtitleCue]> {
+    cues: [SubtitleCue] = []
+    for block in text.replace(letter(13), "").split("\n\n") {
+        lines = block.trim.lines
+        if lines.count < 3 {
+            continue
+        }
+        limits = lines[1].split("-->")
+        if limits.count != 2 {
+            return Err("invalid subtitle range")
+        }
+        title = ""
+        for i = 2..lines.count {
+            if i > 2 {
+                title += "\n"
+            }
+            title += subtitle_text(lines[i], false)
+        }
+        cues.append(SubtitleCue { start: subtitle_time(limits[0])? end: subtitle_time(limits[1])? text: title })
+    }
+    Ok(cues)
+}

@@ -1,12 +1,12 @@
 import C <video_bindings.h> {
     Input = AVFormatContext *
-    Track = AVStream *
-    Codec = AVCodecContext *
-    Packet = AVPacket *
-    Frame = AVFrame *
-    Scaler = struct SwsContext *
-    Converter = SwrContext *
-    vid_decoder_name Text -> CText
+        Track = AVStream *
+        Codec = AVCodecContext *
+        Packet = AVPacket *
+        Frame = AVFrame *
+        Scaler = struct SwsContext *
+        Converter = SwrContext *
+        vid_decoder_name Text -> CText
     vid_open Text -> Input?
     vid_close Input
     vid_info Input -> I32
@@ -16,6 +16,14 @@ import C <video_bindings.h> {
     vid_den Track -> I32
     vid_rate Track -> F64
     vid_name Track -> CText
+    vid_tracks Input -> I32
+    vid_audio Track -> Bool
+    vid_subtitle Track -> Bool
+    vid_language Track -> CText
+    vid_packet_start(packet: Packet, track: Track) -> F64
+    vid_packet_length(packet: Packet, track: Track) -> F64
+    vid_packet_size Packet -> I32
+    vid_packet_text(packet: Packet, track: Track, mut data: [U8]) -> I32
     vid_context Track -> Codec?
     vid_parameters(codec: Codec, stream: Track) -> I32
     vid_start Codec -> I32
@@ -61,16 +69,20 @@ Decoder {
     frame: Frame
 }
 
-open_decoder(path: Text, audio: Bool) -> Result<Decoder> {
-    input = vid_open("file:{path}") else {
+open_decoder(path: Text, audio: Bool, selected: I32 = -1) -> Result<Decoder> {
+    input = vid_open(path) else {
         return Err("cannot open {path}")
     }
     if vid_info(input) < 0 {
         vid_close(input)
         return Err("cannot read streams")
     }
-    index = vid_stream(input, audio)
-    if index < 0 {
+    index = if selected >= 0 {
+        selected
+    } else {
+        vid_stream(input, audio)
+    }
+    if index < 0 or index >= vid_tracks(input) or (audio and not vid_audio(vid_track(input, index))) {
         vid_close(input)
         return Err("missing stream")
     }

@@ -1,0 +1,25 @@
+import std { math file }
+
+test export_pieces {
+    ramp = video.open_clip("../../fixtures/ramp.mp4")?
+    colors = video.open_clip("../../fixtures/colors.mp4")?
+    folder = temp_path(true)?
+    file = join_path(folder, "result.mp4")
+    options = movie.ExportSettings { width: 128 height: 72 rate: 30 }
+    parts = [
+        movie.Segment { clip: ramp start: 50.0 / 30 end: 56.0 / 30 }
+        movie.Segment { clip: colors start: 2 end: 2.5 }
+    ]
+    task = movie.start_export(parts.clone(), file.clone(), options.clone())?
+    task.wait?
+    result = video.open_clip(file)?
+    expect(result.count == 21 and abs(result.duration - 0.7) < 0.01)
+    expect(result.audio_frames > 0)
+    frame = result.frame_at(0.4)?
+    expect(frame.rgba[0] < 16 and frame.rgba[64 * 4 + 2] > 170)
+    remove_file(file)?
+    second = movie.start_export(parts, file.clone(), options)?
+    second.cancel?
+    expect(not file_exists(file))
+    remove_tree(folder)?
+}

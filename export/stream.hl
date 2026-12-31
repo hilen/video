@@ -1,0 +1,117 @@
+import std { file thread time }
+
+VideoTransfer {
+    url: Text
+    headers: [Text]
+    path: Text
+    job: Thread<Result>
+    cancelled: Atomic<Bool>
+    size: I64 = 0
+    decoded: I64 = 0
+    updated: F64 = 0
+    available: F64 = 0
+    complete: Bool = false
+    received: Bool = false
+    decoding: [Thread<Result<LoadedClip>>] = []
+    last: Bool = false
+}
+
+start_transfer(url: Text, headers: [Text]) -> Result<VideoTransfer> {
+    file = temp_path(false)?
+    transfer = web.FileDownload { url: url.clone() headers: headers.clone() path: file.clone() }
+    cancelled = transfer.cancelled.clone()
+    job = Thread.spawn(transfer, receive_stream)
+    Ok(VideoTransfer { url: url headers: headers path: file job: job cancelled: cancelled })
+}
+
+VideoTransfer {
+    poll(track: I32) -> Result<LoadedClip?> {
+        if complete {
+            return Ok(None)
+        }
+        finished = job.finished
+        if finished and not received {
+            received = true
+            job.join?
+        }
+        length = file_info(path)?.size
+        if length != size {
+            updated = clock
+            size = length
+        }
+        if not decoding.is_empty {
+            if not decoding[0].finished {
+                return Ok(None)
+            }
+            decoded_clip = decoding[0].join
+            decoding = []
+            decoded_clip {
+                Ok(clip) {
+                    available = clip.clip.duration
+                    complete = last
+                    return Ok(Some(clip))
+                }
+                Err(message) {
+                    if last {
+                        return Err(message)
+                    }
+                }
+            }
+        }
+        if finished or (size > decoded and clock - updated > 0.1) {
+            decoded = size
+            last = finished
+            request = TrackRequest { path: path.clone() track: track }
+            decoding = [Thread.spawn(request, open_track)]
+        }
+        Ok(None)
+    }
+
+    close -> Result {
+        cancelled.store(true)
+        if not received {
+            job.join {
+                Ok {}
+                Err(reason) {
+                    if reason != "download cancelled" {
+                        eprint(reason)
+                    }
+                }
+            }
+            received = true
+        }
+        if not decoding.is_empty {
+            decoding[0].join {
+                Ok(_) {}
+                Err(_) {}
+            }
+            decoding = []
+        }
+        if file_exists(path) {
+            remove_file(path)?
+        }
+        Ok
+    }
+}
+
+receive_stream(transfer: web.FileDownload) -> Result { transfer.receive }
+
+LoadedClip {
+    clip: video.VideoClip
+    pcm: [U8] = []
+}
+
+TrackRequest {
+    path: Text
+    track: I32
+}
+
+open_track(request: TrackRequest) -> Result<LoadedClip> {
+    clip = video.open_clip(request.path)?
+    if request.track < 0 {
+        return Ok(LoadedClip { clip: clip })
+    }
+    data = clip.audio_track(request.track)?
+    pcm = playback.stereo(data.samples, data.sample_rate, data.channels)?
+    Ok(LoadedClip { clip: clip pcm: pcm })
+}

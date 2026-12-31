@@ -7,3 +7,9 @@ Thumbnail
 ThumbnailCache
 ThumbnailLoad
 load_clip_thumbnails
+TrackInfo
+ClipTracks
+SubtitleCue
+read_tracks
+read_subtitles
+subtitle_cues

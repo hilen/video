@@ -1,0 +1,190 @@
+import std { file math thread text }
+
+import C "hilen_media" <movie.h> {
+    MovieHandle = HlMovie
+    hl_movie_open(path: Text, w: I32, h: I32, fps: F64, bitrate: I64) -> MovieHandle?
+    hl_movie_video(handle: MovieHandle, data: [U8], frame: I64) -> Bool
+    hl_movie_audio(handle: MovieHandle, samples: [U8]) -> Bool
+    hl_movie_finish(handle: MovieHandle, duration: F64) -> Bool
+    hl_movie_drop MovieHandle
+}
+
+Encoder { handle: MovieHandle }
+
+Encoder {
+    drop { hl_movie_drop(handle) }
+}
+
+Segment {
+    clip: video.VideoClip
+    start: F64
+    end: F64
+    sound: [U8] = []
+}
+
+ExportSettings {
+    width: I32
+    height: I32
+    rate: F64
+    bit_rate: I64 = 3000000
+}
+
+VideoExportEvent {
+    Progress(F64)
+    Finished
+    Cancelled
+    Failed(Text)
+}
+
+ExportJob {
+    parts: [Segment]
+    path: Text
+    settings: ExportSettings
+    stop: Atomic<Bool> = Atomic.new(false)
+    progress: Channel<F64> = Channel.new
+}
+
+fit_frame(frame: video.VideoFrame, w: I32, h: I32) -> Result<[U8]> {
+    if frame.width == w and frame.height == h {
+        return Ok(frame.rgba)
+    }
+    source = images.rgba_image(frame.rgba, frame.width, frame.height)?
+    image = source.fit(I64(w), I64(h))?
+    x = I64(w - image.width) / 2
+    y = I64(h - image.height) / 2
+    data: [U8] = []
+    data.resize(I64(w) * I64(h) * 4, U8(0))
+    for row = 0..I64(image.height) {
+        offset = ((row + y) * I64(w) + x) * 4
+        for col = 0..I64(image.width) * 4 {
+            data[offset + col] = image.rgba[row * I64(image.width) * 4 + col]
+        }
+    }
+    Ok(data)
+}
+
+encode(job: ExportJob) -> Result {
+    options = job.settings
+    handle = hl_movie_open(job.path, options.width, options.height, options.rate, options.bit_rate) else {
+        return Err("cannot create movie encoder")
+    }
+    writer = Encoder { handle: handle }
+    duration = 0.0
+    for part in job.parts {
+        duration += part.end - part.start
+    }
+    written = 0
+    offset = 0.0
+    for part in job.parts {
+        sound = part.sound.clone()
+        if sound.is_empty and part.clip.audio_frames > 0 {
+            audio = part.clip.audio?
+            sound = playback.stereo(audio.samples, audio.sample_rate, audio.channels)?
+        }
+        end = offset + part.end - part.start
+        while F64(written) / options.rate < end - 1e-9 {
+            if job.stop.load {
+                return Err("export cancelled")
+            }
+            at = F64(written) / options.rate
+            source = part.start + at - offset
+            frame = part.clip.frame_at(source + 1e-9)?
+            rgba = fit_frame(frame, options.width, options.height)?
+            if not hl_movie_video(writer.handle, rgba, written) {
+                return Err("cannot encode frame {written}")
+            }
+            written++
+            until = min(end, F64(written) / options.rate)
+            if not hl_movie_audio(writer.handle, playback.segment(sound, source, source + until - at)?) {
+                return Err("cannot encode audio")
+            }
+            if until < duration {
+                job.progress.send(until / duration);
+            }
+        }
+        offset = end
+    }
+    if job.stop.load {
+        return Err("export cancelled")
+    }
+    if not hl_movie_finish(writer.handle, duration) {
+        return Err("cannot finish movie")
+    }
+    Ok
+}
+
+VideoExport {
+    worker: Thread<Result>
+    stop: Atomic<Bool>
+    updates: Channel<F64>
+    path: Text
+    duration: F64
+    progress: F64 = 0
+    done: Bool = false
+    events: [VideoExportEvent] = []
+}
+
+start_export(parts: [Segment], file: Text, settings: ExportSettings) -> Result<VideoExport> {
+    if parts.is_empty or not (settings.rate > 0 and settings.rate <= 240) or settings.width < 2 or settings.height < 2 or settings.width % 2 != 0 or settings.height % 2 != 0 or settings.bit_rate <= 0 {
+        return Err("invalid export settings")
+    }
+    if file.contains(letter(0)) or file_exists(file) {
+        return Err("invalid export path or file exists")
+    }
+    duration = 0.0
+    for part in parts {
+        if not (part.start >= 0 and part.end > part.start and part.end <= part.clip.duration + 0.001) {
+            return Err("invalid export range")
+        }
+        duration += part.end - part.start
+    }
+    job = ExportJob { parts: parts path: file.clone() settings: settings }
+    stop = job.stop.clone()
+    updates = job.progress.clone()
+    worker = Thread.spawn(job, encode)
+    Ok(VideoExport { worker: worker stop: stop updates: updates path: file duration: duration })
+}
+
+VideoExport {
+    cancel -> Result {
+        if done {
+            return Ok
+        }
+        stop.store(true)
+        worker.join {
+            Ok { remove_file(path)? }
+            Err(_) {}
+        }
+        done = true
+        events.append(Cancelled)
+        Ok
+    }
+
+    wait -> Result {
+        if done {
+            return Ok
+        }
+        status = worker.join
+        done = true
+        while true {
+            next = updates.try_receive else {
+                break
+            }
+            if next > progress and next < 1 {
+                events.append(Progress(next))
+                progress = next
+            }
+        }
+        status {
+            Ok {}
+            Err(reason) {
+                events.append(Failed(reason.clone()))
+                return Err(reason)
+            }
+        }
+        progress = 1
+        events.append(Progress(progress))
+        events.append(Finished)
+        Ok
+    }
+}

@@ -7,13 +7,13 @@ import C <video_bindings.h> {
     vid_bt2020 Frame -> Bool
     vid_pq Frame -> Bool
     vid_hlg Frame -> Bool
+    vid_exp F32 -> F32
+    vid_pow(value: F32, power: F32) -> F32
     vid_sample(frame: Frame, plane: I32, x: I32, y: I32) -> F32
 }
 
 import C <math.h> {
-    expf F32 -> F32
     roundf F32 -> F32
-    powf(value: F32, power: F32) -> F32
 }
 
 VideoClip {
@@ -95,20 +95,20 @@ chroma_sample(frame: Frame, plane: I32, x: I32, y: I32, nx: I32, ny: I32, span: 
 }
 
 pq_light(signal: F32) {
-    p = powf(max(signal, F32(0)), 1.0 / 78.84375)
-    powf(max(F32(0), p - 0.8359375) / (18.8515625 - 18.6875 * p), 16384.0 / 2610)
+    p = vid_pow(max(signal, F32(0)), 1.0 / 78.84375)
+    vid_pow(max(F32(0), p - 0.8359375) / (18.8515625 - 18.6875 * p), 16384.0 / 2610)
 }
 
 light_pq(light: F32) {
-    p = powf(max(light, F32(0)), 2610.0 / 16384)
-    powf((0.8359375 + 18.8515625 * p) / (1 + 18.6875 * p), 78.84375)
+    p = vid_pow(max(light, F32(0)), 2610.0 / 16384)
+    vid_pow((0.8359375 + 18.8515625 * p) / (1 + 18.6875 * p), 78.84375)
 }
 
 hlg_light(signal: F32) {
     if signal <= 0.5 {
         return signal * signal / 3
     }
-    (expf((signal - 0.55991073) / 0.17883277) + 0.28466892) / 12
+    (vid_exp((signal - 0.55991073) / 0.17883277) + 0.28466892) / 12
 }
 
 tone_scale(brightest: F32) -> F32 {
@@ -169,14 +169,14 @@ wide_frame(frame: Frame, w: I32, h: I32, stamp: FrameTime) -> Result<VideoFrame>
                 r = hlg_light(r)
                 g = hlg_light(g)
                 b = hlg_light(b)
-                gain = powf(max(F32(0.000001), r * 0.2627 + g * 0.678 + b * 0.0593), 0.2) * 0.1
+                gain = vid_pow(max(F32(0.000001), r * 0.2627 + g * 0.678 + b * 0.0593), 0.2) * 0.1
                 r *= gain
                 g *= gain
                 b *= gain
             } else if wide {
-                r = powf(video_unit(r), 2.4)
-                g = powf(video_unit(g), 2.4)
-                b = powf(video_unit(b), 2.4)
+                r = vid_pow(video_unit(r), 2.4)
+                g = vid_pow(video_unit(g), 2.4)
+                b = vid_pow(video_unit(b), 2.4)
             }
             if pq or hlg {
                 gain = tone_scale(max(r, max(g, b)))
@@ -188,9 +188,9 @@ wide_frame(frame: Frame, w: I32, h: I32, stamp: FrameTime) -> Result<VideoFrame>
                 red = r * 1.6605 - g * 0.5876 - b * 0.0728
                 green = g * 1.1329 - r * 0.1246 - b * 0.0083
                 blue = b * 1.1187 - r * 0.0182 - g * 0.1006
-                r = powf(video_unit(red), 1.0 / 2.4)
-                g = powf(video_unit(green), 1.0 / 2.4)
-                b = powf(video_unit(blue), 1.0 / 2.4)
+                r = vid_pow(video_unit(red), 1.0 / 2.4)
+                g = vid_pow(video_unit(green), 1.0 / 2.4)
+                b = vid_pow(video_unit(blue), 1.0 / 2.4)
             }
             bytes.append(video_byte(r))
             bytes.append(video_byte(g))

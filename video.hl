@@ -1,6 +1,4 @@
-import std.file
-import std.math
-import std.text
+import std { file math text }
 
 VideoFrame {
     stamp: FrameTime
@@ -154,20 +152,27 @@ VideoClip {
         frame(seek(seconds).index, 0, 0)
     }
 
-    audio -> Result<AudioSamples> {
+    audio = audio_track(-1)
+
+    audio_track(index: I32) -> Result<AudioSamples> {
         if channels <= 0 or sample_rate <= 0 {
             return Err("no audio stream")
         }
-        source = open_decoder(path, true)?
+        source = open_decoder(path, true, index)?
+        rate = sample_rate
+        layout = channels
         samples: [I16] = []
         samples.reserve(audio_frames * I64(channels))
         while source.next? {
-            if vid_channels(source.frame) != channels or vid_sample_rate(source.frame) != sample_rate {
+            if samples.is_empty {
+                layout = vid_channels(source.frame)
+                rate = vid_sample_rate(source.frame)
+            } else if vid_channels(source.frame) != layout or vid_sample_rate(source.frame) != rate {
                 return Err("audio format changed")
             }
             count = vid_samples(source.frame)
             chunk: [I16] = []
-            for i = 0..I64(count) * I64(channels) {
+            for i = 0..I64(count) * I64(layout) {
                 chunk.append(0)
             }
             converter = vid_converter(source.frame) else {
@@ -186,6 +191,6 @@ VideoClip {
                 samples.append(sample)
             }
         }
-        Ok(AudioSamples { sample_rate: sample_rate channels: channels samples: samples })
+        Ok(AudioSamples { sample_rate: rate channels: layout samples: samples })
     }
 }

@@ -1,7 +1,16 @@
 # Video
 
-Read video frames, audio samples and thumbnails using [FFmpeg](https://ffmpeg.org/). The [manifest](hilen.toml) lists the required native libraries.
+The [video library](export.hl) reads frames, audio tracks, subtitles and
+thumbnails. The [movie package](export/export.hl) handles export and
+streaming. These libraries can run without a view or a window.
 
-The frame tests compare exact channel values on arm64 and x64. FFmpeg rounds colors differently on these processors. Resized thumbnails use a separate conversion path.
+Run `make video` on the build host to prepare the codec objects and
+build the archive. The [input script](native/prepare.sh) verifies the
+source archives for [FFmpeg](https://ffmpeg.org/), [dav1d](https://code.videolan.org/videolan/dav1d)
+and [musl](https://musl.libc.org/). Their license files go in `target/licenses`.
+Applications link the compiled archive. The codec objects require a
+binary-only package release.
 
-See [export.hl](export.hl) for the public interface. Run `hl test .` from the package root with the [Hilen compiler](https://github.com/hilen/hilen).
+Run `make test` to check decoding and track selection. Build the
+`images`, `playback` and `web` archives before building `export`.
+Run `hl test .` from `export/tests` to check export and cancellation.
