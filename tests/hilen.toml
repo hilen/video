@@ -2,4 +2,4 @@
 name = "video_tests"
 
 [dependencies]
-video = { lib = "../video.hllib" }
+video = "0.1.1"

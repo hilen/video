@@ -3,9 +3,9 @@ name = "movie"
 version = "0.1.0"
 
 [dependencies]
-video = { lib = "../video.hllib" }
-images = { lib = "../../images/images.hllib" }
-playback = { lib = "../../audio/playback/playback.hllib" }
-web = { lib = "../../web/web.hllib" }
-tls = "1.2.5"
-crypto = "1.1.5"
+video = "0.1.1"
+images = "0.1.1"
+playback = "0.1.0"
+web = "1.4.8"
+tls = "1.2.6"
+crypto = "1.1.6"
